@@ -62,15 +62,24 @@ func (dec *Decoder) WithSpecialType(moduleType string, f ModuleTypeHandleFunc) *
 var magicNumberRedis = []byte("REDIS")
 var magicNumberValkey = []byte("VALKEY")
 
+// magicNumberValkeyCompressed starts the envelope that Valkey 9.2 writes for
+// whole-file compression with rdbcompression lz4 or zstd.
+var magicNumberValkeyCompressed = []byte("VCS")
+
+// ErrCompressedRDB is returned, wrapped, when the file is a Valkey RDB with
+// whole-file compression. The decoder does not read LZ4 or Zstd data.
+var ErrCompressedRDB = errors.New("compressed RDB file")
+
 const (
 	minVersion       = 1
 	maxVersion       = 15
 	minVersionValkey = 80
-	maxVersionValkey = 80
+	maxVersionValkey = 81
 )
 
 const (
 	opCodeHashTemplate = 242 /* Hash template, Redis RDB 15 and later. */
+	opCodeUpdate       = 242 /* Inline replication command, Valkey only. Never in a saved file. */
 	opCodeSlotImport   = 243 /* Slot import state. */
 	opCodeSlotInfo     = 244 /* Foreign slot info, safe to ignore. */
 	opCodeFunction     = 245 /* function library data */
@@ -121,7 +130,8 @@ const (
 	typeHashTmplArray    // since rdb 15 (redis 8.10): only in DUMP payloads
 	typeHashTmplArrayRef // since rdb 15 (redis 8.10)
 
-	typeHash2 = typeHashWithHfeRc // Hash with field-level expiration (Valkey 9+)
+	typeHash2    = typeHashWithHfeRc // Hash with field-level expiration (Valkey 9+)
+	typePathHash = 23                // Path hash, Valkey RDB 81 and later (Redis uses 23 for typeHashListPackWithHfeRc)
 )
 
 const (
@@ -160,6 +170,7 @@ var encodingMap = map[int]string{
 	typeHashTmplArray:         model.TemplateArrayEncoding,
 	typeHashTmplArrayRef:      model.TemplateArrayEncoding,
 	// typeHash2: model.HashExEncoding, // same 22 as typeHashWithHfeRc
+	// typePathHash: model.PathHashEncoding, // same 23 as typeHashListPackWithHfeRc, set in readObject
 }
 
 // checkHeader checks whether input has valid RDB file header
@@ -171,6 +182,9 @@ func (dec *Decoder) checkHeader() error {
 	}
 	if err != nil {
 		return fmt.Errorf("io error: %v", err)
+	}
+	if bytes.HasPrefix(header, magicNumberValkeyCompressed) {
+		return fmt.Errorf("%w: the file is a Valkey RDB with whole-file compression (VCS envelope, written with rdbcompression lz4 or zstd), which the decoder does not read: save it again with rdbcompression yes", ErrCompressedRDB)
 	}
 	var versionString string
 	if bytes.HasPrefix(header, magicNumberRedis) {
@@ -197,6 +211,18 @@ func (dec *Decoder) checkHeader() error {
 }
 
 func (dec *Decoder) readObject(flag byte, base *model.BaseObject) (model.RedisObject, error) {
+	if dec.valkey && flag == typePathHash {
+		// Checked first, because Redis gives id 23 another meaning below.
+		base.Encoding = model.PathHashEncoding
+		paths, err := dec.readPathHash()
+		if err != nil {
+			return nil, err
+		}
+		return &model.PathHashObject{
+			BaseObject: base,
+			Paths:      paths,
+		}, nil
+	}
 	base.Encoding = encodingMap[int(flag)]
 	switch flag {
 	case typeString:
@@ -562,6 +588,8 @@ func (dec *Decoder) parse(cb func(object model.RedisObject) bool) error {
 			}
 			_, _, _ = slot_id, slot_size, expires_slot_size // safe to skip
 			continue
+		} else if b == opCodeUpdate && dec.valkey {
+			return fmt.Errorf("unsupported opcode %d (inline replication command) in Valkey RDB version %d: the decoder reads saved RDB files, not a replication stream", b, dec.rdbVersion)
 		} else if b == opCodeHashTemplate && !dec.valkey && dec.rdbVersion >= 15 {
 			if err := dec.readHashTemplate(); err != nil {
 				return err

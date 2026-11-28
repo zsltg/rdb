@@ -17,6 +17,8 @@ const (
 	HashType = model.HashType
 	// ZSetType is redis sorted set
 	ZSetType = model.ZSetType
+	// PathHashType is the Valkey path hash
+	PathHashType = model.PathHashType
 	// AuxType is redis metadata key-value pair
 	AuxType = model.AuxType
 	// DBSizeType is for RDB_OPCODE_RESIZEDB
@@ -36,6 +38,8 @@ type (
 	SetObject = model.SetObject
 	// HashObject stores a hash object
 	HashObject = model.HashObject
+	// PathHashObject stores a Valkey path hash object
+	PathHashObject = model.PathHashObject
 	// ZSetObject stores a sorted set object
 	ZSetObject = model.ZSetObject
 	// StreamObject stores a redis stream object
@@ -53,4 +57,6 @@ var (
 	NewDecoder = core.NewDecoder
 	// ErrTooManyElements matches the error of a key over the limit set with WithMaxElements
 	ErrTooManyElements = core.ErrTooManyElements
+	// ErrCompressedRDB matches the error for a Valkey RDB with whole-file compression
+	ErrCompressedRDB = core.ErrCompressedRDB
 )

@@ -20,7 +20,7 @@
 - 通过 API 遍历 RDB 文件内容，自定义用途
 - 生成 RDB 文件
 
-支持 RDB 文件版本： 1 <= version <= 15 (Redis 8.10)，以及 version 80 (Valkey 9，文件头 `VALKEY080`)
+支持 RDB 文件版本： 1 <= version <= 15 (Redis 8.10)，以及 version 80 和 81 (Valkey 9 和 9.2，文件头 `VALKEY080` 和 `VALKEY081`)
 
 您可以在这里阅读 RDB 文件格式的详尽介绍：[Golang 实现 Redis(11): RDB 文件格式](https://www.cnblogs.com/Finley/p/16251360.html)
 

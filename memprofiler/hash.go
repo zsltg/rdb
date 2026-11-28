@@ -39,6 +39,21 @@ func sizeOfHashObject(obj *model.HashObject) int {
 	return size
 }
 
+// sizeOfPathHashObject adds up one hash table per path.
+func sizeOfPathHashObject(obj *model.PathHashObject) int {
+	size := hashtableOverhead(len(obj.Paths))
+	for path, fields := range obj.Paths {
+		size += hashTableEntryOverhead() + sizeOfString(path)
+		size += hashtableOverhead(len(fields))
+		for k, v := range fields {
+			size += hashTableEntryOverhead()
+			size += sizeOfString(k)
+			size += sizeOfString(unsafeBytes2Str(v))
+		}
+	}
+	return size
+}
+
 func sizeOfSetObject(obj *model.SetObject) int {
 	if obj.GetEncoding() == model.IntSetEncoding {
 		extra := obj.Extra.(*model.IntsetDetail)

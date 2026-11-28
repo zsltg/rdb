@@ -23,7 +23,7 @@ It provides abilities to:
 - Customize data usage
 - Generate RDB file
 
-Support RDB version: 1 <= version <= 15 (Redis 8.10), and version 80 (Valkey 9, file header `VALKEY080`)
+Support RDB version: 1 <= version <= 15 (Redis 8.10), and versions 80 and 81 (Valkey 9 and 9.2, file headers `VALKEY080` and `VALKEY081`)
 
 The decoder stops with an `UnsupportedTypeError` at a key whose type it does not read, for example the array type of Redis 8.8 and later.
 

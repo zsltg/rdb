@@ -1,15 +1,17 @@
 #!/bin/sh
-# Makes the dumps redis_8_10*.rdb and valkey_9_1.rdb from real servers.
+# Makes the dumps redis_8_10*.rdb, valkey_9_1.rdb and valkey_9_2*.rdb from real servers.
 #
 # Run it on a host with Docker. The images are:
 #   redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
 #   valkey/valkey-bundle:9.1.4@sha256:c64007296a2a38398d4be63847e1c9890954e45574c16cbe607883ba71c6b985
+#   valkey/valkey-bundle:9.2.0@sha256:cc210fe648eea982a9b3d76c429859ca150e2b653aa9b3cd81e58c9b49940404
 # The image digests are the multi-arch indexes. The script writes the dumps
 # into the current directory.
 set -eu
 
 REDIS=redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
 VALKEY=valkey/valkey-bundle:9.1.4@sha256:c64007296a2a38398d4be63847e1c9890954e45574c16cbe607883ba71c6b985
+VALKEY92=valkey/valkey-bundle:9.2.0@sha256:cc210fe648eea982a9b3d76c429859ca150e2b653aa9b3cd81e58c9b49940404
 
 # fill writes one key of each type and encoding. The small listpack limits
 # force the other encodings with few elements. $1 is the CLI, $2 is "redis"
@@ -89,4 +91,22 @@ stop
 run "$VALKEY"
 fill valkey-cli valkey
 docker cp rdb-fixture:/data/dump.rdb valkey_9_1.rdb
+stop
+
+# Valkey 9.2 writes RDB version 81. It has the same keys as valkey_9_1.rdb.
+run "$VALKEY92"
+fill valkey-cli valkey
+docker cp rdb-fixture:/data/dump.rdb valkey_9_2.rdb
+# A dump with only path hashes (the Valkey type "pathhash", RDB object type 23).
+docker exec rdb-fixture valkey-cli FLUSHALL >/dev/null
+docker exec rdb-fixture valkey-cli PHSET ph:one /a/b FIELDS 2 f1 v1 f2 v2 >/dev/null
+docker exec rdb-fixture valkey-cli PHSET ph:one /a/c FIELDS 1 g 1 >/dev/null
+docker exec rdb-fixture valkey-cli PHSET ph:two "" FIELDS 1 empty path >/dev/null
+docker exec rdb-fixture valkey-cli SAVE >/dev/null
+docker cp rdb-fixture:/data/dump.rdb valkey_9_2_path_hash.rdb
+# The same keys with whole-file LZ4 compression. The file starts with a VCS
+# envelope instead of the VALKEY081 header, and the decoder refuses it.
+docker exec rdb-fixture valkey-cli CONFIG SET rdbcompression lz4 >/dev/null
+docker exec rdb-fixture valkey-cli SAVE >/dev/null
+docker cp rdb-fixture:/data/dump.rdb valkey_9_2_lz4.rdb
 stop

@@ -16,6 +16,8 @@ const (
 	HashType = "hash"
 	// ZSetType is redis sorted set
 	ZSetType = "zset"
+	// PathHashType is the Valkey path hash
+	PathHashType = "pathhash"
 	// AuxType is redis metadata key-value pair
 	AuxType = "aux"
 	// DBSizeType is for RDB_OPCODE_RESIZEDB
@@ -37,6 +39,8 @@ const (
 	ZSetEncoding = "zset"
 	// HashEncoding is formed by a length encoding and some string
 	HashEncoding = "hash"
+	// PathHashEncoding is the Valkey path hash: field and value pairs grouped by path
+	PathHashEncoding = "pathhash"
 	// HashExEncoding is hash with field expiration
 	HashExEncoding = "hashex"
 	// ZSet2Encoding is zset version2 which stores doubles in binary format
@@ -250,6 +254,47 @@ func (o *HashObject) MarshalJSON() ([]byte, error) {
 		}
 		return json.Marshal(o2)
 	}
+}
+
+// PathHashObject stores a Valkey path hash. It maps each path to the fields
+// and values of that path.
+type PathHashObject struct {
+	*BaseObject
+	Paths map[string]map[string][]byte
+}
+
+// GetType returns redis object type
+func (o *PathHashObject) GetType() string {
+	return PathHashType
+}
+
+// GetElemCount returns the number of fields over all paths
+func (o *PathHashObject) GetElemCount() int {
+	n := 0
+	for _, fields := range o.Paths {
+		n += len(fields)
+	}
+	return n
+}
+
+// MarshalJSON marshal []byte as string
+func (o *PathHashObject) MarshalJSON() ([]byte, error) {
+	paths := make(map[string]map[string]string, len(o.Paths))
+	for path, fields := range o.Paths {
+		m := make(map[string]string, len(fields))
+		for k, v := range fields {
+			m[k] = string(v)
+		}
+		paths[path] = m
+	}
+	o2 := struct {
+		*BaseObject
+		Paths map[string]map[string]string `json:"paths"`
+	}{
+		BaseObject: o.BaseObject,
+		Paths:      paths,
+	}
+	return json.Marshal(o2)
 }
 
 // SetObject stores a set object

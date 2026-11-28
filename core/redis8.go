@@ -66,7 +66,8 @@ func (dec *Decoder) unsupportedType(key string, flag byte) error {
 }
 
 // maxValkeyType is the largest object type of Valkey RDB version 80. Valkey
-// gives the ids above it other meanings than Redis does.
+// gives the ids above it other meanings than Redis does. Valkey RDB 81 adds
+// the path hash with id typePathHash.
 const maxValkeyType = typeHash2
 
 // knownType reports whether flag is an object type that the RDB version of the
@@ -79,7 +80,7 @@ func (dec *Decoder) knownType(flag byte) bool {
 		return false
 	}
 	if dec.valkey {
-		return flag <= maxValkeyType
+		return flag <= maxValkeyType || (flag == typePathHash && dec.rdbVersion >= 81)
 	}
 	switch {
 	case flag <= typeHashListPackWithHfe:

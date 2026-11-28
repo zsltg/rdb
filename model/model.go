@@ -53,6 +53,10 @@ const (
 	ListPackEncoding = "listpack"
 	// ListPackExEncoding is listpack with field expiration
 	ListPackExEncoding = "listpackex"
+	// TemplateListPackEncoding is a hash whose field names are in a shared template and whose values are in a listpack
+	TemplateListPackEncoding = "template-listpack"
+	// TemplateArrayEncoding is a hash whose field names are in a shared template and whose values are strings
+	TemplateArrayEncoding = "template-array"
 	// QuickList2Encoding is a list of listpack
 	QuickList2Encoding = "quicklist2"
 )

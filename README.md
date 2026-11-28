@@ -23,7 +23,9 @@ It provides abilities to:
 - Customize data usage
 - Generate RDB file
 
-Support RDB version: 1 <= version <= 12(Redis 7.2)
+Support RDB version: 1 <= version <= 15 (Redis 8.10), and version 80 (Valkey 9, file header `VALKEY080`)
+
+The decoder stops with an `UnsupportedTypeError` at a key whose type it does not read, for example the array type of Redis 8.8 and later.
 
 If you read Chinese, you could find a thorough introduction to the RDB file format here: [Golang 实现 Redis(11): RDB 文件格式](https://www.cnblogs.com/Finley/p/16251360.html)
 
@@ -288,7 +290,7 @@ Example with LFU:
     "size": 1776,
     "type": "stream",
     "encoding": "",
-    "version": 3, // Version 2 means is RDB_TYPE_STREAM_LISTPACKS_2, 3 means is RDB_TYPE_STREAM_LISTPACKS_3
+    "version": 3, // Version 2 means is RDB_TYPE_STREAM_LISTPACKS_2, 3 means is RDB_TYPE_STREAM_LISTPACKS_3, 4 and 5 mean RDB_TYPE_STREAM_LISTPACKS_4 and _5
 	// StreamEntry is a node in the underlying radix tree of redis stream, of type listpacks, which contains several messages. There is no need to care about which entry the message belongs to when using it.
     "entries": [ 
         {

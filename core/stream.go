@@ -57,9 +57,70 @@ func (dec *Decoder) readStreamListPacks(version uint) (*model.StreamObject, erro
 	if err != nil {
 		return nil, err
 	}
+	if version >= 4 {
+		if err := dec.skipStreamIdmp(); err != nil {
+			return nil, err
+		}
+	}
 	stream.Groups = groups
 	stream.Version = version
 	return stream, nil
+}
+
+// skipStreamIdmp skips the IDMP data (idempotent producers) of a version 4 or
+// later stream (Redis RDB 13 and later). The data is the duration, the maximum
+// entry count, the producers with their entries, and two counters. The model
+// does not hold this data.
+func (dec *Decoder) skipStreamIdmp() error {
+	for i := 0; i < 2; i++ { // duration and maximum entry count
+		if _, _, err := dec.readLength(); err != nil {
+			return err
+		}
+	}
+	producers, _, err := dec.readLength()
+	if err != nil {
+		return err
+	}
+	for i := uint64(0); i < producers; i++ {
+		if _, err := dec.readString(); err != nil { // producer id
+			return err
+		}
+		entries, _, err := dec.readLength()
+		if err != nil {
+			return err
+		}
+		for j := uint64(0); j < entries; j++ {
+			if _, err := dec.readString(); err != nil { // idempotency id
+				return err
+			}
+			if _, err := dec.readStreamId(); err != nil {
+				return err
+			}
+		}
+	}
+	for i := 0; i < 2; i++ { // ids added and duplicate ids found
+		if _, _, err := dec.readLength(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// skipStreamNacks skips the NACK zone of a consumer group in a version 5 or
+// later stream (Redis RDB 14 and later): a count and the raw 16-byte ids of
+// the NACKed entries. Each id is also in the pending list of the group.
+func (dec *Decoder) skipStreamNacks() error {
+	count, _, err := dec.readLength()
+	if err != nil {
+		return err
+	}
+	id := make([]byte, 16)
+	for i := uint64(0); i < count; i++ {
+		if err := dec.readFull(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (dec *Decoder) readStreamId() (*model.StreamId, error) {
@@ -242,7 +303,7 @@ func (dec *Decoder) readStreamGroups(version uint) ([]*model.StreamGroup, error)
 	groups := make([]*model.StreamGroup, 0, capHint(groupCount))
 	// Each pending entry of a group counts as an element of the stream.
 	for i := uint64(0); i < groupCount; i++ {
-		name, _ := dec.readString()
+		name, err := dec.readString()
 		if err != nil {
 			return nil, err
 		}
@@ -346,6 +407,11 @@ func (dec *Decoder) readStreamGroups(version uint) ([]*model.StreamGroup, error)
 				Pending:    consumerPending,
 				ActiveTime: activeTime,
 			})
+		}
+		if version >= 5 {
+			if err := dec.skipStreamNacks(); err != nil {
+				return nil, err
+			}
 		}
 		groups = append(groups, &model.StreamGroup{
 			Name:        unsafeBytes2Str(name),

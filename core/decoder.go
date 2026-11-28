@@ -27,6 +27,10 @@ type Decoder struct {
 	valkey     bool
 	rdbVersion int
 
+	// hashTemplates maps the id of each hash template in the file to its
+	// field names. Redis 8.10 (RDB 15) writes the templates before the keys.
+	hashTemplates map[uint64][][]byte
+
 	// maxElements is the element limit for one key. 0 means no limit.
 	maxElements uint64
 	// elementKey and elementSeen track the elements of the current key.
@@ -60,12 +64,13 @@ var magicNumberValkey = []byte("VALKEY")
 
 const (
 	minVersion       = 1
-	maxVersion       = 12
+	maxVersion       = 15
 	minVersionValkey = 80
 	maxVersionValkey = 80
 )
 
 const (
+	opCodeHashTemplate = 242 /* Hash template, Redis RDB 15 and later. */
 	opCodeSlotImport   = 243 /* Slot import state. */
 	opCodeSlotInfo     = 244 /* Foreign slot info, safe to ignore. */
 	opCodeFunction     = 245 /* function library data */
@@ -108,6 +113,14 @@ const (
 	typeHashWithHfe           // since rdb 12 (redis 7.4)
 	typeHashListPackWithHfe   // since rdb 12 (redis 7.4)
 
+	typeStreamListPacks4 // since rdb 13 (redis 8.6): stream with IDMP data
+	typeStreamListPacks5 // since rdb 14 (redis 8.8): stream with NACK data
+	typeArray            // since rdb 14 (redis 8.8): array data type
+	typeHashTmplLp       // since rdb 15 (redis 8.10): only in DUMP payloads
+	typeHashTmplLpRef    // since rdb 15 (redis 8.10)
+	typeHashTmplArray    // since rdb 15 (redis 8.10): only in DUMP payloads
+	typeHashTmplArrayRef // since rdb 15 (redis 8.10)
+
 	typeHash2 = typeHashWithHfeRc // Hash with field-level expiration (Valkey 9+)
 )
 
@@ -140,6 +153,12 @@ var encodingMap = map[int]string{
 	typeHashListPackWithHfeRc: model.ListPackExEncoding,
 	typeHashWithHfe:           model.HashExEncoding,
 	typeHashListPackWithHfe:   model.ListPackExEncoding,
+	typeStreamListPacks4:      model.ListPackEncoding,
+	typeStreamListPacks5:      model.ListPackEncoding,
+	typeHashTmplLp:            model.TemplateListPackEncoding,
+	typeHashTmplLpRef:         model.TemplateListPackEncoding,
+	typeHashTmplArray:         model.TemplateArrayEncoding,
+	typeHashTmplArrayRef:      model.TemplateArrayEncoding,
 	// typeHash2: model.HashExEncoding, // same 22 as typeHashWithHfeRc
 }
 
@@ -322,12 +341,18 @@ func (dec *Decoder) readObject(flag byte, base *model.BaseObject) (model.RedisOb
 			BaseObject: base,
 			Entries:    entries,
 		}, nil
-	case typeStreamListPacks, typeStreamListPacks2, typeStreamListPacks3:
+	case typeStreamListPacks, typeStreamListPacks2, typeStreamListPacks3,
+		typeStreamListPacks4, typeStreamListPacks5:
 		var version uint = 1
-		if flag == typeStreamListPacks2 {
+		switch flag {
+		case typeStreamListPacks2:
 			version = 2
-		} else if flag == typeStreamListPacks3 {
+		case typeStreamListPacks3:
 			version = 3
+		case typeStreamListPacks4:
+			version = 4
+		case typeStreamListPacks5:
+			version = 5
 		}
 		stream, err := dec.readStreamListPacks(version)
 		if err != nil {
@@ -374,6 +399,15 @@ func (dec *Decoder) readObject(flag byte, base *model.BaseObject) (model.RedisOb
 			Hash:             hash,
 			FieldExpirations: expire,
 		}, nil
+	case typeHashTmplLp, typeHashTmplLpRef, typeHashTmplArray, typeHashTmplArrayRef:
+		m, err := dec.readTemplateHash(flag)
+		if err != nil {
+			return nil, err
+		}
+		return &model.HashObject{
+			BaseObject: base,
+			Hash:       m,
+		}, nil
 	case typeHashListPackWithHfe, typeHashListPackWithHfeRc:
 		m, e, extra, err := dec.readListPackHashEx(func() bool { return flag == typeHashListPackWithHfeRc }())
 		if err != nil {
@@ -386,7 +420,7 @@ func (dec *Decoder) readObject(flag byte, base *model.BaseObject) (model.RedisOb
 			FieldExpirations: e,
 		}, nil
 	}
-	return nil, fmt.Errorf("unknown type flag: %b", flag)
+	return nil, dec.unsupportedType(base.Key, flag)
 }
 
 func (dec *Decoder) parse(cb func(object model.RedisObject) bool) error {
@@ -528,7 +562,12 @@ func (dec *Decoder) parse(cb func(object model.RedisObject) bool) error {
 			}
 			_, _, _ = slot_id, slot_size, expires_slot_size // safe to skip
 			continue
-		} else if b == opCodeSlotImport { // opcode 243: Valkey=SlotImport, Redis 8.0+=KeyMeta
+		} else if b == opCodeHashTemplate && !dec.valkey && dec.rdbVersion >= 15 {
+			if err := dec.readHashTemplate(); err != nil {
+				return err
+			}
+			continue
+		} else if b == opCodeSlotImport { // opcode 243: Valkey=SlotImport, Redis 8.6+=KeyMeta
 			if dec.valkey {
 				// Valkey 9+: slot import state
 				job, err := dec.readString()
@@ -552,10 +591,15 @@ func (dec *Decoder) parse(cb func(object model.RedisObject) bool) error {
 					ranges = append(ranges, fmt.Sprintf("%d-%d", slot_from, slot_to))
 				}
 				_, _ = job, ranges // safe to skip
+			} else if dec.rdbVersion >= 13 {
+				// Redis 8.6+: RDB_OPCODE_KEY_META (same opcode value 243).
+				// It holds module metadata of the next key, which the
+				// decoder skips.
+				if err := dec.skipKeyMeta(); err != nil {
+					return err
+				}
 			} else {
-				// Redis 8.0+: RDB_OPCODE_KEY_META (same opcode value 243)
-				// Not yet supported; return error to avoid silent data corruption
-				return fmt.Errorf("unsupported opcode: RDB_OPCODE_KEY_META (243) in Redis RDB version %d", dec.rdbVersion)
+				return fmt.Errorf("unsupported opcode 243 in Redis RDB version %d", dec.rdbVersion)
 			}
 			continue
 		}
@@ -577,6 +621,9 @@ func (dec *Decoder) parse(cb func(object model.RedisObject) bool) error {
 		base.Freq = lfu
 		lfu = nil // reset lfu
 		dec.beginKey(base.Key)
+		if !dec.knownType(b) {
+			return dec.unsupportedType(base.Key, b)
+		}
 		obj, err := dec.readObject(b, base)
 		if err != nil {
 			return err

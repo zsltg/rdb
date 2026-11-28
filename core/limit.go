@@ -12,9 +12,11 @@ var ErrTooManyElements = errors.New("too many elements")
 // TooManyElementsError describes a key that is over the element limit.
 // It never holds element values.
 type TooManyElementsError struct {
-	// Key is the name of the key.
+	// Key is the name of the key. It is empty for a hash template, which is
+	// not a key.
 	Key string
-	// Type is the model type of the key: list, set, hash, zset or stream.
+	// Type is the model type of the key: list, set, hash, zset or stream. It
+	// is HashTemplateType for a hash template.
 	Type string
 	// Count is the number of elements that the decoder counted. If Exact
 	// is false, the key can have more elements, because the decoder stopped
@@ -28,6 +30,10 @@ type TooManyElementsError struct {
 
 // Error returns the message of the error.
 func (e *TooManyElementsError) Error() string {
+	if e.Key == "" {
+		return fmt.Sprintf("%s in a %s: it has %d elements and the limit is %d",
+			ErrTooManyElements, e.Type, e.Count, e.Limit)
+	}
 	if e.Exact {
 		return fmt.Sprintf("%s in key %q: the %s has %d elements and the limit is %d",
 			ErrTooManyElements, e.Key, e.Type, e.Count, e.Limit)

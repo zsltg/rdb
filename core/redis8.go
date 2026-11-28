@@ -12,6 +12,11 @@ import (
 	"github.com/zsltg/rdb/model"
 )
 
+// HashTemplateType is the Type of a TooManyElementsError for a hash template
+// of Redis RDB 15. Such an error has an empty Key, because a template is not
+// a key.
+const HashTemplateType = "hash template"
+
 // ErrUnsupportedType is returned, wrapped in an *UnsupportedTypeError, when a
 // key has an object type that the decoder does not read.
 var ErrUnsupportedType = errors.New("unsupported object type")
@@ -126,6 +131,11 @@ func (dec *Decoder) readHashTemplate() error {
 	}
 	if _, ok := dec.hashTemplates[id]; ok {
 		return fmt.Errorf("hash template %d is in the file twice", id)
+	}
+	// A template is not a key, but its field names stay in memory for the
+	// whole parse. So the element limit applies to it before the names load.
+	if dec.maxElements > 0 && count > dec.maxElements {
+		return &TooManyElementsError{Type: HashTemplateType, Count: count, Limit: int(dec.maxElements), Exact: true}
 	}
 	fields, err := dec.readStrings(count)
 	if err != nil {

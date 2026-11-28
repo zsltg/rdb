@@ -389,13 +389,57 @@ func TestParseRedis810ArrayDump(t *testing.T) {
 }
 
 func TestTemplateHashElementLimit(t *testing.T) {
-	data, err := os.ReadFile("../cases/redis_8_10_hash_templates.rdb")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = parseAll(t, NewDecoder(bytes.NewReader(data)).WithMaxElements(1))
+	// A self-contained template hash carries its field names, so the limit of
+	// the key applies. The payload is DUMP t:lp of redis_8_10_hash_templates.rdb.
+	lp := []byte("\x1d\x00\x12\x12\x00\x00\x00\x02\x00\x83age\x04\x84name\x05\xff\x10\x10\x00\x00\x00\x03\x00\x00\x01\x1e\x01\x83ann\x04\xff\x0f\x00XZf\xaay\xb3\xc9\x1c")
+	_, err := parseAll(t, NewDecoder(bytes.NewReader(dumpPayloadRDB(lp))).WithMaxElements(1))
 	var tooMany *TooManyElementsError
-	if !errors.As(err, &tooMany) || tooMany.Count != 2 || !tooMany.Exact || tooMany.Type != model.HashType {
-		t.Fatalf("error %v, want an exact limit error for 2 hash elements", err)
+	if !errors.As(err, &tooMany) || tooMany.Key != "k" || tooMany.Count != 2 || !tooMany.Exact || tooMany.Type != model.HashType {
+		t.Fatalf("error %v, want an exact limit error for 2 hash elements of key k", err)
+	}
+}
+
+func TestHashTemplateElementLimit(t *testing.T) {
+	const huge = 1 << 40
+	// The template declares a huge field count and holds no field data.
+	hugeTemplate := rdbFile("REDIS0015", append([]byte{opCodeHashTemplate, 3}, length64(huge)...))
+	twoFields := rdbFile("REDIS0015", []byte{opCodeHashTemplate, 3, 2, 1, 'a', 1, 'b'})
+	tests := []struct {
+		name  string
+		data  []byte
+		limit int
+		count uint64 // 0: no limit error
+	}{
+		{name: "huge count refused before the read", data: hugeTemplate, limit: 10, count: huge},
+		{name: "count above the limit", data: twoFields, limit: 1, count: 2},
+		{name: "count at the limit", data: twoFields, limit: 2},
+		{name: "no limit", data: twoFields},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseAll(t, NewDecoder(bytes.NewReader(tt.data)).WithMaxElements(tt.limit))
+			if tt.count == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var tooMany *TooManyElementsError
+			if !errors.As(err, &tooMany) {
+				t.Fatalf("error %v, want a *TooManyElementsError", err)
+			}
+			want := TooManyElementsError{Type: HashTemplateType, Count: tt.count, Limit: tt.limit, Exact: true}
+			if *tooMany != want {
+				t.Errorf("got %+v, want %+v", *tooMany, want)
+			}
+		})
+	}
+}
+
+func TestHashTemplateLimitMessage(t *testing.T) {
+	err := &TooManyElementsError{Type: HashTemplateType, Count: 5, Limit: 2, Exact: true}
+	want := "too many elements in a hash template: it has 5 elements and the limit is 2"
+	if err.Error() != want {
+		t.Errorf("got %q, want %q", err.Error(), want)
 	}
 }
